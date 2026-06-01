@@ -1,0 +1,797 @@
+<!--
+================================================================================
+  App:          LaGuardia Navigate Progress Reports + Cases Merger
+  Version:      1.6
+  Released:     May 12, 2026
+  Developed by: Josh Goldblatt using Claude
+================================================================================
+  CHANGELOG (most recent first)
+--------------------------------------------------------------------------------
+  v1.6  2026-05-12
+    - FIX: Closed Reason column was producing strung-together repeats like
+      "Unable to reach student; Unable to reach student" on progress reports
+      that flagged multiple reasons. Root cause: when an instructor files
+      one progress report flagging 2+ concerns, Navigate opens a separate
+      case per reason; an advisor (Closed By, not the instructor) then
+      typically follows up with the student once and closes all related
+      cases with the same outcome. The previous logic concatenated each
+      case's Closed Reason without dedup, producing the visible repeats.
+    - Fix: the Closed Reason output column now deduplicates identical
+      matched values. If multiple DISTINCT closed reasons remain after
+      dedup (different advisors closing different reasons differently \u2014
+      uncommon but informative), they're still joined with semicolons.
+    - The investigation also surfaced two non-issues that did NOT need
+      fixing: (1) cases with Closed Reason = "Duplicate" do exist (~229
+      in a typical FA25 export) but were already invisible in the output
+      because Map.set() silently overwrote them when keys collided.
+      (2) Earlier diagnostic threads considered an "All Closed Reasons"
+      column and mode-based selection \u2014 both are obviated by the simpler
+      dedup once the workflow is understood.
+  v1.5  2026-05-12
+    - Migrated to standard app format: added metadata block, in-app header
+      block, filename versioning, and changelog.
+    - BUG FIX: previously hardcoded column names ('Referrals/Alerts Reasons')
+      did not match the actual Navigate export header ('Referral or Alert
+      Reasons'), causing 0% match rate on real exports. Replaced all
+      hardcoded column references with a confirmable column-mapping step.
+    - Added "Step 3: Confirm Column Mapping" UI after both files load.
+      Auto-detects the best-fit column for each match-key field using
+      normalized comparison against known aliases, then requires explicit
+      user confirmation before the Merge button enables. This makes the
+      app resilient to header variations across Navigate export configs.
+    - Replaced the awkward new-window/copy-paste "download" with a real
+      browser download (Blob + temporary anchor + click()). The old flow
+      was a workaround for an environment limitation that no longer applies.
+    - Renamed file per standard convention.
+  v1.0  (pre-2026-05-12, undated original)
+    - Initial release as untitled HTML utility.
+    - Merges Navigate Progress Reports CSV with Cases Report CSV by
+      composite key (Student ID + Creator/Opener + Date + Course + Reason),
+      appending Closed Reason from matched cases.
+    - Splits multi-reason progress reports and looks up each reason
+      separately against the case map.
+    - Stats panel: total counts, match rate, top closed reasons.
+    - Sample table preview of first 5 matched rows.
+    - Hand-rolled CSV parser (no Papa Parse dependency).
+================================================================================
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LaGuardia Navigate Progress Reports + Cases Merger v1.6</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background-color: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+            margin-bottom: 8px;
+        }
+        .app-header {
+            background-color: #f8f9fa;
+            border: 1px solid #dee2e6;
+            border-radius: 6px;
+            padding: 12px 16px;
+            margin-bottom: 24px;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            color: #495057;
+            line-height: 1.6;
+        }
+        .app-header div { white-space: pre; }
+        .file-input {
+            margin: 20px 0;
+            padding: 15px;
+            border: 2px dashed #ccc;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .file-input:hover {
+            border-color: #007bff;
+            background-color: #f8f9fa;
+        }
+        input[type="file"] {
+            margin: 10px 0;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 10px 5px;
+        }
+        button:hover { background-color: #0056b3; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+        button.success { background-color: #28a745; }
+        button.success:hover { background-color: #1e7e34; }
+        .results {
+            margin-top: 30px;
+            padding: 20px;
+            background-color: #f8f9fa;
+            border-radius: 8px;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin: 20px 0;
+        }
+        .stat-card {
+            background-color: white;
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #007bff;
+        }
+        .stat-label {
+            font-size: 14px;
+            color: #666;
+        }
+        .progress-bar {
+            width: 100%;
+            height: 20px;
+            background-color: #e9ecef;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 20px 0;
+        }
+        .progress-fill {
+            height: 100%;
+            background-color: #28a745;
+            transition: width 0.3s ease;
+        }
+        .sample-data { margin-top: 20px; overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+        th { background-color: #f2f2f2; }
+        .log {
+            background-color: #f8f9fa;
+            border-left: 4px solid #007bff;
+            padding: 15px;
+            margin: 15px 0;
+            font-family: monospace;
+            font-size: 14px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        .status { margin: 10px 0; padding: 10px; border-radius: 4px; font-weight: bold; }
+
+        /* Mapping panel */
+        .mapping-panel {
+            margin: 20px 0;
+            padding: 20px;
+            background-color: #fff8e1;
+            border: 2px solid #ffc107;
+            border-radius: 8px;
+        }
+        .mapping-panel h3 { margin-top: 0; }
+        .mapping-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+            margin-top: 15px;
+        }
+        .mapping-col h4 {
+            margin: 0 0 12px 0;
+            padding-bottom: 6px;
+            border-bottom: 2px solid #ffc107;
+            color: #5d4e00;
+        }
+        .map-row {
+            display: grid;
+            grid-template-columns: 180px 1fr;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+        .map-row label { font-weight: bold; font-size: 14px; color: #333; }
+        .map-row select {
+            width: 100%;
+            padding: 6px 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 14px;
+            background-color: white;
+        }
+        .map-row select.missing {
+            border-color: #dc3545;
+            background-color: #ffe6e6;
+        }
+        .map-row select.auto-detected {
+            border-color: #28a745;
+            background-color: #f0fff4;
+        }
+        .mapping-note {
+            font-size: 13px;
+            color: #5d4e00;
+            margin: 0 0 10px 0;
+            font-style: italic;
+        }
+        @media (max-width: 768px) {
+            .mapping-grid { grid-template-columns: 1fr; }
+            .map-row { grid-template-columns: 1fr; gap: 4px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Navigate Progress Reports + Cases Merger</h1>
+
+        <div class="app-header">
+<div>App:          LaGuardia Navigate Progress Reports + Cases Merger</div>
+<div>Version:      1.6</div>
+<div>Released:     May 12, 2026</div>
+<div>Developed by: Josh Goldblatt using Claude</div>
+        </div>
+
+        <div class="file-input">
+            <h3>Step 1: Upload Progress Reports CSV</h3>
+            <input type="file" id="progressFile" accept=".csv" />
+            <div id="progressStatus" class="status"></div>
+        </div>
+
+        <div class="file-input">
+            <h3>Step 2: Upload Cases Report CSV</h3>
+            <input type="file" id="casesFile" accept=".csv" />
+            <div id="casesStatus" class="status"></div>
+        </div>
+
+        <div id="mappingPanel" class="mapping-panel" style="display: none;">
+            <h3>Step 3: Confirm Column Mapping</h3>
+            <p class="mapping-note">
+                The app has auto-detected the best-fit column for each field below.
+                Green = high-confidence match. Red = no auto-detection (please pick one).
+                Review and adjust as needed, then click <strong>Confirm Mapping</strong>
+                to enable the Merge button.
+            </p>
+            <div class="mapping-grid">
+                <div class="mapping-col">
+                    <h4>Progress Reports file</h4>
+                    <div class="map-row">
+                        <label>Student ID</label>
+                        <select id="pr_studentId"></select>
+                    </div>
+                    <div class="map-row">
+                        <label>Creator Name</label>
+                        <select id="pr_creator"></select>
+                    </div>
+                    <div class="map-row">
+                        <label>Date Submitted</label>
+                        <select id="pr_date"></select>
+                    </div>
+                    <div class="map-row">
+                        <label>Course Number</label>
+                        <select id="pr_course"></select>
+                    </div>
+                    <div class="map-row">
+                        <label>Reasons</label>
+                        <select id="pr_reasons"></select>
+                    </div>
+                </div>
+                <div class="mapping-col">
+                    <h4>Cases Report file</h4>
+                    <div class="map-row">
+                        <label>Student ID</label>
+                        <select id="cs_studentId"></select>
+                    </div>
+                    <div class="map-row">
+                        <label>Opened By</label>
+                        <select id="cs_opener"></select>
+                    </div>
+                    <div class="map-row">
+                        <label>Opened At Date</label>
+                        <select id="cs_date"></select>
+                    </div>
+                    <div class="map-row">
+                        <label>Course Number</label>
+                        <select id="cs_course"></select>
+                    </div>
+                    <div class="map-row">
+                        <label>Reasons</label>
+                        <select id="cs_reasons"></select>
+                    </div>
+                    <div class="map-row">
+                        <label>Closed Reason (output)</label>
+                        <select id="cs_closedReason"></select>
+                    </div>
+                </div>
+            </div>
+            <div style="text-align: center; margin-top: 20px;">
+                <button id="confirmMappingBtn" onclick="confirmMapping()">Confirm Mapping</button>
+                <div id="mappingStatus" class="status" style="display:none;"></div>
+            </div>
+        </div>
+
+        <div style="text-align: center; margin: 30px 0;">
+            <button id="mergeBtn" onclick="mergeFiles()" disabled>Merge Files</button>
+            <button id="downloadBtn" onclick="downloadResult()" disabled class="success">Download Merged CSV</button>
+            <div id="downloadStatus" style="margin-top: 10px; font-style: italic;"></div>
+        </div>
+
+        <div id="results" class="results" style="display: none;">
+            <h3>Merge Results</h3>
+            <div id="progressBar" class="progress-bar">
+                <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <div id="stats" class="stats"></div>
+            <div id="log" class="log"></div>
+            <div id="sampleData" class="sample-data"></div>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // State
+        // ============================================================
+        let progressData = null;   // {data, headers}
+        let casesData = null;      // {data, headers}
+        let mergedData = null;
+        let mapping = null;        // populated on Confirm Mapping
+
+        // ============================================================
+        // Column-alias config (normalized to lowercase alphanumeric)
+        // ============================================================
+        // Each field maps to a list of accepted normalized header forms.
+        // Normalization strips spaces, slashes, punctuation, parentheses
+        // so "Opened By (user list)" → "openedbyuserlist".
+        const ALIASES = {
+            pr: {
+                studentId:  ['studentid'],
+                creator:    ['creatorname', 'createdby', 'submittedby'],
+                date:       ['datesubmitted', 'submitteddate', 'submitted'],
+                course:     ['coursenumber', 'course'],
+                reasons:    ['referralsalertsreasons', 'referraloralertreasons',
+                             'referralalertreasons', 'referralalertsreasons',
+                             'referralsalertreasons', 'reasons', 'alertreasons',
+                             'referralreasons']
+            },
+            cs: {
+                studentId:    ['studentid'],
+                opener:       ['openedbyuserlist', 'openedby', 'creatorname'],
+                date:         ['openedatdate', 'openeddate', 'opened'],
+                course:       ['coursenumber', 'course'],
+                reasons:      ['referralsalertsreasons', 'referraloralertreasons',
+                               'referralalertreasons', 'referralalertsreasons',
+                               'referralsalertreasons', 'reasons'],
+                closedReason: ['closedreason', 'closereason', 'caseclosedreason',
+                               'closingreason']
+            }
+        };
+
+        function normalizeHeader(h) {
+            return String(h || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        }
+
+        function autoDetect(headers, aliasList) {
+            // Score each header: exact normalized match = 100, contains alias = 50.
+            // Return the highest-scoring header, or null if no hit.
+            let best = { header: null, score: 0 };
+            for (const h of headers) {
+                const norm = normalizeHeader(h);
+                for (const alias of aliasList) {
+                    let score = 0;
+                    if (norm === alias) score = 100;
+                    else if (norm.includes(alias) || alias.includes(norm)) score = 50;
+                    if (score > best.score) best = { header: h, score };
+                }
+            }
+            return best.header;
+        }
+
+        // ============================================================
+        // CSV parser (handles quoted fields with embedded commas/quotes)
+        // ============================================================
+        function parseCSV(text) {
+            // Normalize line endings; respect quoted newlines by tokenizing
+            // character-by-character rather than splitting on \n first.
+            const rows = [];
+            let field = '';
+            let row = [];
+            let inQuotes = false;
+            let i = 0;
+            const len = text.length;
+
+            while (i < len) {
+                const char = text[i];
+                if (inQuotes) {
+                    if (char === '"') {
+                        if (text[i + 1] === '"') { field += '"'; i += 2; continue; }
+                        inQuotes = false; i++; continue;
+                    }
+                    field += char; i++; continue;
+                }
+                if (char === '"') { inQuotes = true; i++; continue; }
+                if (char === ',') { row.push(field); field = ''; i++; continue; }
+                if (char === '\r') { i++; continue; }
+                if (char === '\n') {
+                    row.push(field); rows.push(row);
+                    field = ''; row = []; i++; continue;
+                }
+                field += char; i++;
+            }
+            // Flush trailing field/row if file doesn't end with newline
+            if (field.length > 0 || row.length > 0) {
+                row.push(field);
+                rows.push(row);
+            }
+
+            if (rows.length === 0) return { data: [], headers: [] };
+            const headers = rows[0].map(h => h.trim());
+            const data = [];
+            for (let r = 1; r < rows.length; r++) {
+                if (rows[r].length === 1 && rows[r][0] === '') continue; // skip empty
+                const obj = {};
+                headers.forEach((h, idx) => { obj[h] = rows[r][idx] != null ? rows[r][idx].trim() : null; });
+                data.push(obj);
+            }
+            return { data, headers };
+        }
+
+        // ============================================================
+        // File-upload wiring
+        // ============================================================
+        document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('progressFile').addEventListener('change', e => handleFileUpload(e, 'progress'));
+            document.getElementById('casesFile').addEventListener('change', e => handleFileUpload(e, 'cases'));
+        });
+
+        function handleFileUpload(event, type) {
+            const file = event.target.files[0];
+            const statusDiv = document.getElementById(type + 'Status');
+            if (!file) { statusDiv.innerHTML = ''; return; }
+
+            statusDiv.innerHTML = `📁 Reading ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)...`;
+            statusDiv.style.backgroundColor = '#cce5ff';
+            statusDiv.style.color = '#0066cc';
+
+            const reader = new FileReader();
+            reader.onerror = () => {
+                statusDiv.innerHTML = `❌ Error reading ${file.name}`;
+                statusDiv.style.backgroundColor = '#ffe6e6';
+                statusDiv.style.color = '#cc0000';
+            };
+            reader.onload = e => {
+                try {
+                    statusDiv.innerHTML = `⚙️ Parsing CSV data...`;
+                    const parsed = parseCSV(e.target.result);
+                    if (type === 'progress') progressData = parsed;
+                    else casesData = parsed;
+
+                    statusDiv.innerHTML = `✅ Loaded ${parsed.data.length} ${type === 'progress' ? 'progress reports' : 'cases'} (${parsed.headers.length} columns)`;
+                    statusDiv.style.backgroundColor = '#e6ffe6';
+                    statusDiv.style.color = '#006600';
+                    checkReadyForMapping();
+                } catch (error) {
+                    statusDiv.innerHTML = `❌ Error parsing CSV: ${error.message}`;
+                    statusDiv.style.backgroundColor = '#ffe6e6';
+                    statusDiv.style.color = '#cc0000';
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        // ============================================================
+        // Mapping panel
+        // ============================================================
+        function checkReadyForMapping() {
+            if (!progressData || !casesData) return;
+            buildMappingPanel();
+            document.getElementById('mappingPanel').style.display = 'block';
+            // Reset downstream state: re-uploading a file invalidates the prior mapping/merge
+            mapping = null;
+            mergedData = null;
+            document.getElementById('mergeBtn').disabled = true;
+            document.getElementById('downloadBtn').disabled = true;
+            document.getElementById('confirmMappingBtn').disabled = false;
+            document.getElementById('confirmMappingBtn').textContent = 'Confirm Mapping';
+            document.getElementById('mappingStatus').style.display = 'none';
+        }
+
+        function populateSelect(selectId, headers, autoPick) {
+            const select = document.getElementById(selectId);
+            select.innerHTML = '';
+            // Default placeholder
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = '— select a column —';
+            select.appendChild(placeholder);
+            headers.forEach(h => {
+                const opt = document.createElement('option');
+                opt.value = h;
+                opt.textContent = h;
+                select.appendChild(opt);
+            });
+            if (autoPick) {
+                select.value = autoPick;
+                select.classList.remove('missing');
+                select.classList.add('auto-detected');
+            } else {
+                select.classList.remove('auto-detected');
+                select.classList.add('missing');
+            }
+        }
+
+        function buildMappingPanel() {
+            const prH = progressData.headers;
+            const csH = casesData.headers;
+
+            populateSelect('pr_studentId', prH, autoDetect(prH, ALIASES.pr.studentId));
+            populateSelect('pr_creator',   prH, autoDetect(prH, ALIASES.pr.creator));
+            populateSelect('pr_date',      prH, autoDetect(prH, ALIASES.pr.date));
+            populateSelect('pr_course',    prH, autoDetect(prH, ALIASES.pr.course));
+            populateSelect('pr_reasons',   prH, autoDetect(prH, ALIASES.pr.reasons));
+
+            populateSelect('cs_studentId',    csH, autoDetect(csH, ALIASES.cs.studentId));
+            populateSelect('cs_opener',       csH, autoDetect(csH, ALIASES.cs.opener));
+            populateSelect('cs_date',         csH, autoDetect(csH, ALIASES.cs.date));
+            populateSelect('cs_course',       csH, autoDetect(csH, ALIASES.cs.course));
+            populateSelect('cs_reasons',      csH, autoDetect(csH, ALIASES.cs.reasons));
+            populateSelect('cs_closedReason', csH, autoDetect(csH, ALIASES.cs.closedReason));
+        }
+
+        function confirmMapping() {
+            const ids = ['pr_studentId','pr_creator','pr_date','pr_course','pr_reasons',
+                         'cs_studentId','cs_opener','cs_date','cs_course','cs_reasons','cs_closedReason'];
+            const m = {};
+            const missing = [];
+            ids.forEach(id => {
+                const v = document.getElementById(id).value;
+                if (!v) missing.push(id);
+                m[id] = v;
+            });
+
+            const statusDiv = document.getElementById('mappingStatus');
+            if (missing.length > 0) {
+                statusDiv.style.display = 'block';
+                statusDiv.innerHTML = `❌ Please select a column for all ${missing.length} unmapped field(s).`;
+                statusDiv.style.backgroundColor = '#ffe6e6';
+                statusDiv.style.color = '#cc0000';
+                return;
+            }
+
+            mapping = {
+                pr: { studentId: m.pr_studentId, creator: m.pr_creator, date: m.pr_date, course: m.pr_course, reasons: m.pr_reasons },
+                cs: { studentId: m.cs_studentId, opener: m.cs_opener, date: m.cs_date, course: m.cs_course, reasons: m.cs_reasons, closedReason: m.cs_closedReason }
+            };
+
+            statusDiv.style.display = 'block';
+            statusDiv.innerHTML = `✅ Mapping confirmed. You can now click <strong>Merge Files</strong>.`;
+            statusDiv.style.backgroundColor = '#e6ffe6';
+            statusDiv.style.color = '#006600';
+
+            document.getElementById('confirmMappingBtn').disabled = true;
+            document.getElementById('confirmMappingBtn').textContent = 'Mapping Confirmed';
+            document.getElementById('mergeBtn').disabled = false;
+        }
+
+        // ============================================================
+        // Merge
+        // ============================================================
+        function normalizeDate(dateStr) {
+            if (!dateStr) return null;
+            const parts = String(dateStr).split('/');
+            if (parts.length === 3) {
+                return `${parts[0].padStart(2,'0')}/${parts[1].padStart(2,'0')}/${parts[2]}`;
+            }
+            return dateStr;
+        }
+
+        function mergeFiles() {
+            if (!mapping) { alert('Confirm column mapping first.'); return; }
+
+            document.getElementById('results').style.display = 'block';
+            document.getElementById('mergeBtn').disabled = true;
+            const progressFill = document.getElementById('progressFill');
+            const log = document.getElementById('log');
+            log.innerHTML = 'Starting merge process...<br>';
+            progressFill.style.width = '10%';
+
+            setTimeout(() => {
+                try {
+                    const m = mapping;
+
+                    log.innerHTML += 'Building case lookup...<br>';
+                    progressFill.style.width = '30%';
+
+                    const caseLookup = new Map();
+                    casesData.data.forEach(c => {
+                        const key = `${c[m.cs.studentId]}|${c[m.cs.opener]}|${normalizeDate(c[m.cs.date])}|${c[m.cs.course]}|${c[m.cs.reasons]}`;
+                        caseLookup.set(key, c);
+                    });
+                    log.innerHTML += `Lookup contains ${caseLookup.size} case keys.<br>`;
+                    progressFill.style.width = '50%';
+
+                    log.innerHTML += 'Matching progress reports against cases...<br>';
+                    let matchCount = 0;
+
+                    const matched = progressData.data.map((p, idx) => {
+                        if (idx % 500 === 0) {
+                            progressFill.style.width = `${50 + (idx / progressData.data.length) * 40}%`;
+                        }
+                        const matchingCases = [];
+                        const reasons = p[m.pr.reasons];
+                        if (reasons) {
+                            const reasonList = String(reasons).split(',').map(r => r.trim());
+                            reasonList.forEach(r => {
+                                const key = `${p[m.pr.studentId]}|${p[m.pr.creator]}|${normalizeDate(p[m.pr.date])}|${p[m.pr.course]}|${r}`;
+                                const hit = caseLookup.get(key);
+                                if (hit) matchingCases.push(hit);
+                            });
+                        }
+                        // Dedupe identical Closed Reasons. When one advisor closes
+                        // multiple related cases together with the same outcome,
+                        // the same string would otherwise repeat in the output.
+                        const closedReasons = [...new Set(
+                            matchingCases
+                                .map(c => c[m.cs.closedReason])
+                                .filter(r => r)
+                        )].join('; ');
+                        if (closedReasons) matchCount++;
+                        return { ...p, 'Closed Reason': closedReasons || null };
+                    });
+
+                    mergedData = matched;
+                    progressFill.style.width = '100%';
+
+                    const rate = (matchCount / progressData.data.length * 100).toFixed(1);
+                    log.innerHTML += `Matched ${matchCount} of ${progressData.data.length} progress reports (${rate}%).<br>`;
+
+                    // Closed-reason stats
+                    const reasonStats = {};
+                    let totalWithClosed = 0;
+                    mergedData.forEach(r => {
+                        const cr = r['Closed Reason'];
+                        if (cr) {
+                            totalWithClosed++;
+                            cr.split(';').map(s => s.trim()).forEach(s => {
+                                if (s) reasonStats[s] = (reasonStats[s] || 0) + 1;
+                            });
+                        }
+                    });
+
+                    displayStats(totalWithClosed, reasonStats);
+                    displaySampleData();
+
+                    document.getElementById('downloadBtn').disabled = false;
+                    log.innerHTML += '<strong>Merge complete.</strong><br>';
+
+                } catch (err) {
+                    log.innerHTML += `<strong>Error: ${err.message}</strong><br>`;
+                    console.error(err);
+                }
+            }, 100);
+        }
+
+        function displayStats(totalWithClosed, reasonStats) {
+            const statsDiv = document.getElementById('stats');
+            const rate = (totalWithClosed / progressData.data.length * 100).toFixed(1);
+            statsDiv.innerHTML = `
+                <div class="stat-card"><div class="stat-value">${progressData.data.length}</div><div class="stat-label">Total Progress Reports</div></div>
+                <div class="stat-card"><div class="stat-value">${casesData.data.length}</div><div class="stat-label">Total Cases</div></div>
+                <div class="stat-card"><div class="stat-value">${totalWithClosed}</div><div class="stat-label">Reports with Closed Reasons</div></div>
+                <div class="stat-card"><div class="stat-value">${rate}%</div><div class="stat-label">Match Rate</div></div>
+            `;
+            const rowsHtml = Object.entries(reasonStats)
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 10)
+                .map(([reason, count]) => `<tr><td>${escapeHtml(reason)}</td><td>${count}</td></tr>`)
+                .join('');
+            statsDiv.innerHTML += `
+                <div style="grid-column: 1 / -1; margin-top: 20px;">
+                    <h4>Top Closed Reasons</h4>
+                    <table><thead><tr><th>Closed Reason</th><th>Count</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+                </div>
+            `;
+        }
+
+        function displaySampleData() {
+            const sampleDiv = document.getElementById('sampleData');
+            const m = mapping;
+            const samples = mergedData.filter(r => r['Closed Reason']).slice(0, 5);
+            if (samples.length === 0) {
+                sampleDiv.innerHTML = '<p><em>No matched rows to display.</em></p>';
+                return;
+            }
+            const rowsHtml = samples.map(r => `
+                <tr>
+                    <td>${escapeHtml(r['Student Name'] || '')}</td>
+                    <td>${escapeHtml(r[m.pr.studentId] || '')}</td>
+                    <td>${escapeHtml(r[m.pr.creator] || '')}</td>
+                    <td>${escapeHtml(r[m.pr.date] || '')}</td>
+                    <td>${escapeHtml(r[m.pr.course] || '')}</td>
+                    <td style="max-width:200px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(r[m.pr.reasons] || '')}</td>
+                    <td style="max-width:200px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(r['Closed Reason'] || '')}</td>
+                </tr>
+            `).join('');
+            sampleDiv.innerHTML = `
+                <h4>Sample Matched Records</h4>
+                <table>
+                    <thead><tr>
+                        <th>Student Name</th><th>Student ID</th><th>Creator Name</th>
+                        <th>Date Submitted</th><th>Course Number</th>
+                        <th>Reasons</th><th>Closed Reason</th>
+                    </tr></thead>
+                    <tbody>${rowsHtml}</tbody>
+                </table>
+            `;
+        }
+
+        function escapeHtml(s) {
+            return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        // ============================================================
+        // Download
+        // ============================================================
+        function createCSVContent() {
+            const headers = Object.keys(mergedData[0]);
+            const rows = mergedData.map(row =>
+                headers.map(h => {
+                    const v = row[h];
+                    if (v === null || v === undefined) return '';
+                    const s = String(v);
+                    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+                        return '"' + s.replace(/"/g, '""') + '"';
+                    }
+                    return s;
+                }).join(',')
+            );
+            return [headers.join(','), ...rows].join('\n');
+        }
+
+        function downloadResult() {
+            const statusDiv = document.getElementById('downloadStatus');
+            if (!mergedData) {
+                statusDiv.innerHTML = 'No merged data. Run the merge first.';
+                statusDiv.style.color = '#dc3545';
+                return;
+            }
+            try {
+                const csv = createCSVContent();
+                // Add UTF-8 BOM so Excel opens it with correct encoding
+                const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `progress_reports_with_closed_reasons_${timestamp()}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                statusDiv.innerHTML = `✅ Downloaded ${mergedData.length} rows.`;
+                statusDiv.style.color = '#28a745';
+            } catch (err) {
+                statusDiv.innerHTML = 'Download error: ' + err.message;
+                statusDiv.style.color = '#dc3545';
+            }
+        }
+
+        function timestamp() {
+            const d = new Date();
+            const pad = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+        }
+    </script>
+</body>
+</html>
