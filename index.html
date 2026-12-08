@@ -1,12 +1,23 @@
 <!--
 ================================================================================
   App:          LaGuardia Navigate Progress Reports + Cases Merger
-  Version:      1.6
-  Released:     May 12, 2026
+  Version:      1.7
+  Released:     December 8, 2026
   Developed by: Josh Goldblatt using Claude
 ================================================================================
   CHANGELOG (most recent first)
 --------------------------------------------------------------------------------
+  v1.7  2026-12-08
+    - Restyled to the standard mono design (IBM Plex, light-gray page with
+      white bordered panels, square corners, one blue accent, light and
+      dark themes, outline title icon). Visual only: matching logic, the
+      column-mapping step, section order and the exported CSV are unchanged.
+    - Header now uses the standard layout: app name, one-line purpose, and
+      a Version / Released / Developed by box.
+    - Emoji removed from status messages. Headings, buttons and stat labels
+      are in sentence case; Navigate column names are left as they are.
+    - Column-mapping selects now carry an "Auto-detected" or "Not detected"
+      tag, so the green and red borders are not the only signal.
   v1.6  2026-05-12
     - FIX: Closed Reason column was producing strung-together repeats like
       "Unable to reach student; Unable to reach student" on progress reports
@@ -60,277 +71,220 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LaGuardia Navigate Progress Reports + Cases Merger v1.6</title>
+    <title>LaGuardia Navigate Progress Reports + Cases Merger v1.7</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
     <style>
-        body {
-            font-family: Arial, sans-serif;
-            max-width: 1200px;
-            margin: 0 auto;
-            padding: 20px;
-            background-color: #f5f5f5;
+        /* ====================================================================
+           DESIGN TOKENS (standard mono design). Light values live in the bare
+           :root. The two dark blocks redefine them.
+           ================================================================== */
+        :root{
+            --page:#ebebe9; --paper:#ffffff; --wash:#f4f4f3;
+            --ink:#141414; --muted:#5c5c5a; --faint:#8a8a87;
+            --line:#d6d6d3; --line-strong:#8a8a87;
+            --key:#0b5c7a; --key-soft:#e3eef2;
+            --ok:#2f6b45; --ok-soft:#e3efe7;
+            --warn:#7a5a0c; --warn-soft:#f1ede1;
+            --danger:#9a2f22; --danger-soft:#f4e3e0;
+            --font-body:"IBM Plex Sans","Segoe UI",Helvetica,Arial,sans-serif;
+            --font-mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
         }
-        .container {
-            background-color: white;
-            padding: 30px;
-            border-radius: 8px;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        @media (prefers-color-scheme: dark){
+            :root:not([data-theme="light"]){
+                color-scheme:dark;
+                --page:#0e0e0e; --paper:#151515; --wash:#1f1f1f; --ink:#ededeb; --muted:#a3a3a0; --faint:#7c7c79;
+                --line:#363634; --line-strong:#6e6e6b; --key:#7cc4de; --key-soft:#16303a;
+                --ok:#8fcaa3; --ok-soft:#17281d; --warn:#e2cf8f; --warn-soft:#2b2718;
+                --danger:#eba195; --danger-soft:#331b17;
+            }
         }
-        h1 {
-            color: #333;
-            text-align: center;
-            margin-bottom: 8px;
+        :root[data-theme="dark"]{
+            color-scheme:dark;
+            --page:#0e0e0e; --paper:#151515; --wash:#1f1f1f; --ink:#ededeb; --muted:#a3a3a0; --faint:#7c7c79;
+            --line:#363634; --line-strong:#6e6e6b; --key:#7cc4de; --key-soft:#16303a;
+            --ok:#8fcaa3; --ok-soft:#17281d; --warn:#e2cf8f; --warn-soft:#2b2718;
+            --danger:#eba195; --danger-soft:#331b17;
         }
-        .app-header {
-            background-color: #f8f9fa;
-            border: 1px solid #dee2e6;
-            border-radius: 6px;
-            padding: 12px 16px;
-            margin-bottom: 24px;
-            font-family: 'Courier New', monospace;
-            font-size: 13px;
-            color: #495057;
-            line-height: 1.6;
-        }
-        .app-header div { white-space: pre; }
-        .file-input {
-            margin: 20px 0;
-            padding: 15px;
-            border: 2px dashed #ccc;
-            border-radius: 8px;
-            text-align: center;
-        }
-        .file-input:hover {
-            border-color: #007bff;
-            background-color: #f8f9fa;
-        }
-        input[type="file"] {
-            margin: 10px 0;
-        }
-        button {
-            background-color: #007bff;
-            color: white;
-            padding: 12px 24px;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 16px;
-            margin: 10px 5px;
-        }
-        button:hover { background-color: #0056b3; }
-        button:disabled { background-color: #ccc; cursor: not-allowed; }
-        button.success { background-color: #28a745; }
-        button.success:hover { background-color: #1e7e34; }
-        .results {
-            margin-top: 30px;
-            padding: 20px;
-            background-color: #f8f9fa;
-            border-radius: 8px;
-        }
-        .stats {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 15px;
-            margin: 20px 0;
-        }
-        .stat-card {
-            background-color: white;
-            padding: 15px;
-            border-radius: 8px;
-            text-align: center;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-        }
-        .stat-value {
-            font-size: 24px;
-            font-weight: bold;
-            color: #007bff;
-        }
-        .stat-label {
-            font-size: 14px;
-            color: #666;
-        }
-        .progress-bar {
-            width: 100%;
-            height: 20px;
-            background-color: #e9ecef;
-            border-radius: 10px;
-            overflow: hidden;
-            margin: 20px 0;
-        }
-        .progress-fill {
-            height: 100%;
-            background-color: #28a745;
-            transition: width 0.3s ease;
-        }
-        .sample-data { margin-top: 20px; overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
-        th { background-color: #f2f2f2; }
-        .log {
-            background-color: #f8f9fa;
-            border-left: 4px solid #007bff;
-            padding: 15px;
-            margin: 15px 0;
-            font-family: monospace;
-            font-size: 14px;
-            max-height: 300px;
-            overflow-y: auto;
-        }
-        .status { margin: 10px 0; padding: 10px; border-radius: 4px; font-weight: bold; }
+        *{box-sizing:border-box}
+        html{-webkit-text-size-adjust:100%;background:var(--page)}
+        body{margin:0;background:var(--page);color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.5}
+        @media print{html,body{background:#fff}}
+        .wrap{max-width:1120px;margin:0 auto;padding:32px 20px 64px;display:flex;flex-direction:column;gap:20px}
 
-        /* Mapping panel */
-        .mapping-panel {
-            margin: 20px 0;
-            padding: 20px;
-            background-color: #fff8e1;
-            border: 2px solid #ffc107;
-            border-radius: 8px;
+        /* ---------- Headings and text ---------- */
+        h1{font-size:30px;font-weight:600;line-height:1.15;margin:0;text-wrap:balance;display:flex;align-items:center;gap:10px}
+        h1 .title-icon{flex:0 0 auto;width:28px;height:28px;color:var(--ink)}
+        h3{font-size:15px;font-weight:600;margin:0 0 10px 0}
+        h4{font-size:12px;font-weight:600;margin:0 0 8px 0;color:var(--muted);letter-spacing:.02em}
+        p{margin:0;max-width:68ch}
+        .muted{color:var(--faint)}
+        a{color:var(--key)}
+        :focus-visible{outline:2px solid var(--key);outline-offset:2px}
+
+        /* ---------- Header ---------- */
+        .brand-row{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px;border-bottom:2px solid var(--ink);padding-bottom:20px}
+        .subtitle{color:var(--muted);margin-top:8px;max-width:64ch}
+        .meta-box{font-size:12.5px;color:var(--muted);line-height:1.7;display:grid;grid-template-columns:auto auto;gap:0 10px}
+        .meta-box b{color:var(--ink);font-weight:600;text-align:right}
+        .meta-box span{white-space:nowrap}
+
+        /* ---------- Panels ---------- */
+        .file-input,.mapping-panel,.results{background:var(--paper);border:1px solid var(--line-strong);padding:16px}
+        input[type="file"]{font-family:var(--font-body);font-size:14px;color:var(--ink);max-width:100%}
+        .status{margin:10px 0 0 0;padding:6px 10px;font-size:13px;font-weight:600}
+        .status:empty{display:none}
+
+        /* ---------- Buttons ---------- */
+        button{font-family:var(--font-body);font-size:13px;font-weight:600;line-height:1.2;cursor:pointer;display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border:1px solid var(--ink);border-radius:0;background:var(--ink);color:var(--paper)}
+        button.success{background:none;color:var(--ink)}
+        button.success:hover:not(:disabled){background:var(--wash)}
+        button:disabled{opacity:.45;cursor:not-allowed}
+        .actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+        #downloadStatus{font-size:13px}
+        #downloadStatus:empty{display:none}
+
+        /* ---------- Mapping panel ---------- */
+        .mapping-note{font-size:12.5px;color:var(--muted);margin:0 0 14px 0}
+        .mapping-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+        .mapping-col h4{padding-bottom:6px;border-bottom:1px solid var(--line);margin-bottom:10px}
+        .map-row{display:grid;grid-template-columns:170px minmax(0,1fr) 108px;align-items:center;gap:10px;margin-bottom:8px}
+        .map-row label{font-size:12px;font-weight:600;color:var(--muted)}
+        .map-row select{width:100%;font-family:var(--font-body);font-size:14px;padding:7px 10px;border:1px solid var(--line-strong);border-radius:0;background:var(--paper);color:var(--ink)}
+        .map-row select.missing{border-color:var(--danger)}
+        .map-row select.auto-detected{border-color:var(--ok)}
+        .mapping-foot{margin-top:16px}
+        .badge{display:inline-flex;align-items:center;justify-self:start;font-size:12px;font-weight:600;padding:2px 8px;border:1px solid transparent;white-space:nowrap}
+        .badge.ok{background:var(--ok-soft);color:var(--ok)}
+        .badge.danger{background:var(--danger-soft);color:var(--danger)}
+        @media (max-width:820px){
+            .mapping-grid{grid-template-columns:minmax(0,1fr)}
+            .map-row{grid-template-columns:minmax(0,1fr);gap:4px}
         }
-        .mapping-panel h3 { margin-top: 0; }
-        .mapping-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 30px;
-            margin-top: 15px;
-        }
-        .mapping-col h4 {
-            margin: 0 0 12px 0;
-            padding-bottom: 6px;
-            border-bottom: 2px solid #ffc107;
-            color: #5d4e00;
-        }
-        .map-row {
-            display: grid;
-            grid-template-columns: 180px 1fr;
-            align-items: center;
-            gap: 10px;
-            margin-bottom: 10px;
-        }
-        .map-row label { font-weight: bold; font-size: 14px; color: #333; }
-        .map-row select {
-            width: 100%;
-            padding: 6px 8px;
-            border: 1px solid #ccc;
-            border-radius: 4px;
-            font-size: 14px;
-            background-color: white;
-        }
-        .map-row select.missing {
-            border-color: #dc3545;
-            background-color: #ffe6e6;
-        }
-        .map-row select.auto-detected {
-            border-color: #28a745;
-            background-color: #f0fff4;
-        }
-        .mapping-note {
-            font-size: 13px;
-            color: #5d4e00;
-            margin: 0 0 10px 0;
-            font-style: italic;
-        }
-        @media (max-width: 768px) {
-            .mapping-grid { grid-template-columns: 1fr; }
-            .map-row { grid-template-columns: 1fr; gap: 4px; }
-        }
+
+        /* ---------- Results ---------- */
+        .progress-bar{width:100%;height:14px;background:var(--wash);overflow:hidden;margin:4px 0 16px 0}
+        .progress-fill{height:100%;background:var(--ink);transition:width .3s ease}
+        .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0 0 16px 0}
+        .stat{background:var(--paper);border:1px solid var(--line-strong);padding:14px 16px;display:flex;flex-direction:column;gap:4px}
+        .stat .num{font-size:30px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+        .stat .lbl{font-size:12.5px;color:var(--muted)}
+        .stat-wide{grid-column:1 / -1;margin-top:8px}
+        .log{background:var(--wash);border-left:3px solid var(--ink);padding:10px 14px;margin:0 0 16px 0;font-family:var(--font-mono);font-size:12.5px;max-height:300px;overflow-y:auto}
+        .sample-data{margin-top:4px}
+        .scroll{overflow-x:auto;background:var(--paper);border:1px solid var(--line-strong)}
+        .tbl{border-collapse:collapse;width:100%;font-size:13.5px}
+        .tbl th,.tbl td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+        .tbl th{font-weight:600;font-size:12px;color:var(--muted);background:var(--wash);border-bottom:1px solid var(--line-strong);white-space:nowrap}
+        .tbl tbody tr:last-child td{border-bottom:0}
+        .tbl td.num,.tbl th.num{text-align:right;font-variant-numeric:tabular-nums}
     </style>
 </head>
 <body>
-    <div class="container">
-        <h1>Navigate Progress Reports + Cases Merger</h1>
-
-        <div class="app-header">
-<div>App:          LaGuardia Navigate Progress Reports + Cases Merger</div>
-<div>Version:      1.6</div>
-<div>Released:     May 12, 2026</div>
-<div>Developed by: Josh Goldblatt using Claude</div>
-        </div>
+    <div class="wrap">
+        <header>
+            <div class="brand-row">
+                <div>
+                    <h1><span>Navigate Progress Reports + Cases Merger</span><svg class="title-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h5l4 6h8"/><path d="M3 18h5l4-6"/><path d="M17 9l3 3-3 3"/></svg></h1>
+                    <p class="subtitle">Merges a Navigate progress reports CSV with a cases report CSV and adds the matched Closed Reason to each progress report row.</p>
+                </div>
+                <div class="meta-box">
+                    <b>Version:</b><span>1.7</span>
+                    <b>Released:</b><span>December 8, 2026</span>
+                    <b>Developed by:</b><span>Josh Goldblatt using Claude</span>
+                </div>
+            </div>
+        </header>
 
         <div class="file-input">
-            <h3>Step 1: Upload Progress Reports CSV</h3>
+            <h3>Step 1: Upload progress reports CSV</h3>
             <input type="file" id="progressFile" accept=".csv" />
             <div id="progressStatus" class="status"></div>
         </div>
 
         <div class="file-input">
-            <h3>Step 2: Upload Cases Report CSV</h3>
+            <h3>Step 2: Upload cases report CSV</h3>
             <input type="file" id="casesFile" accept=".csv" />
             <div id="casesStatus" class="status"></div>
         </div>
 
         <div id="mappingPanel" class="mapping-panel" style="display: none;">
-            <h3>Step 3: Confirm Column Mapping</h3>
+            <h3>Step 3: Confirm column mapping</h3>
             <p class="mapping-note">
                 The app has auto-detected the best-fit column for each field below.
-                Green = high-confidence match. Red = no auto-detection (please pick one).
-                Review and adjust as needed, then click <strong>Confirm Mapping</strong>
+                A green "Auto-detected" tag marks a high-confidence match. A red "Not detected" tag means no auto-detection (please pick one).
+                Review and adjust as needed, then click <strong>Confirm mapping</strong>
                 to enable the Merge button.
             </p>
             <div class="mapping-grid">
                 <div class="mapping-col">
-                    <h4>Progress Reports file</h4>
+                    <h4>Progress reports file</h4>
                     <div class="map-row">
-                        <label>Student ID</label>
+                        <label for="pr_studentId">Student ID</label>
                         <select id="pr_studentId"></select>
                     </div>
                     <div class="map-row">
-                        <label>Creator Name</label>
+                        <label for="pr_creator">Creator Name</label>
                         <select id="pr_creator"></select>
                     </div>
                     <div class="map-row">
-                        <label>Date Submitted</label>
+                        <label for="pr_date">Date Submitted</label>
                         <select id="pr_date"></select>
                     </div>
                     <div class="map-row">
-                        <label>Course Number</label>
+                        <label for="pr_course">Course Number</label>
                         <select id="pr_course"></select>
                     </div>
                     <div class="map-row">
-                        <label>Reasons</label>
+                        <label for="pr_reasons">Reasons</label>
                         <select id="pr_reasons"></select>
                     </div>
                 </div>
                 <div class="mapping-col">
-                    <h4>Cases Report file</h4>
+                    <h4>Cases report file</h4>
                     <div class="map-row">
-                        <label>Student ID</label>
+                        <label for="cs_studentId">Student ID</label>
                         <select id="cs_studentId"></select>
                     </div>
                     <div class="map-row">
-                        <label>Opened By</label>
+                        <label for="cs_opener">Opened By</label>
                         <select id="cs_opener"></select>
                     </div>
                     <div class="map-row">
-                        <label>Opened At Date</label>
+                        <label for="cs_date">Opened At Date</label>
                         <select id="cs_date"></select>
                     </div>
                     <div class="map-row">
-                        <label>Course Number</label>
+                        <label for="cs_course">Course Number</label>
                         <select id="cs_course"></select>
                     </div>
                     <div class="map-row">
-                        <label>Reasons</label>
+                        <label for="cs_reasons">Reasons</label>
                         <select id="cs_reasons"></select>
                     </div>
                     <div class="map-row">
-                        <label>Closed Reason (output)</label>
+                        <label for="cs_closedReason">Closed Reason (output)</label>
                         <select id="cs_closedReason"></select>
                     </div>
                 </div>
             </div>
-            <div style="text-align: center; margin-top: 20px;">
-                <button id="confirmMappingBtn" onclick="confirmMapping()">Confirm Mapping</button>
+            <div class="mapping-foot">
+                <button id="confirmMappingBtn" onclick="confirmMapping()">Confirm mapping</button>
                 <div id="mappingStatus" class="status" style="display:none;"></div>
             </div>
         </div>
 
-        <div style="text-align: center; margin: 30px 0;">
-            <button id="mergeBtn" onclick="mergeFiles()" disabled>Merge Files</button>
-            <button id="downloadBtn" onclick="downloadResult()" disabled class="success">Download Merged CSV</button>
-            <div id="downloadStatus" style="margin-top: 10px; font-style: italic;"></div>
+        <div>
+            <div class="actions">
+                <button id="mergeBtn" onclick="mergeFiles()" disabled>Merge files</button>
+                <button id="downloadBtn" onclick="downloadResult()" disabled class="success">Download merged CSV</button>
+            </div>
+            <div id="downloadStatus" style="margin-top: 10px;"></div>
         </div>
 
         <div id="results" class="results" style="display: none;">
-            <h3>Merge Results</h3>
+            <h3>Merge results</h3>
             <div id="progressBar" class="progress-bar">
                 <div id="progressFill" class="progress-fill" style="width: 0%"></div>
             </div>
@@ -461,31 +415,31 @@
             const statusDiv = document.getElementById(type + 'Status');
             if (!file) { statusDiv.innerHTML = ''; return; }
 
-            statusDiv.innerHTML = `📁 Reading ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)...`;
-            statusDiv.style.backgroundColor = '#cce5ff';
-            statusDiv.style.color = '#0066cc';
+            statusDiv.innerHTML = `Reading ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)...`;
+            statusDiv.style.backgroundColor = 'var(--key-soft)';
+            statusDiv.style.color = 'var(--key)';
 
             const reader = new FileReader();
             reader.onerror = () => {
-                statusDiv.innerHTML = `❌ Error reading ${file.name}`;
-                statusDiv.style.backgroundColor = '#ffe6e6';
-                statusDiv.style.color = '#cc0000';
+                statusDiv.innerHTML = `Error reading ${file.name}`;
+                statusDiv.style.backgroundColor = 'var(--danger-soft)';
+                statusDiv.style.color = 'var(--danger)';
             };
             reader.onload = e => {
                 try {
-                    statusDiv.innerHTML = `⚙️ Parsing CSV data...`;
+                    statusDiv.innerHTML = `Parsing CSV data...`;
                     const parsed = parseCSV(e.target.result);
                     if (type === 'progress') progressData = parsed;
                     else casesData = parsed;
 
-                    statusDiv.innerHTML = `✅ Loaded ${parsed.data.length} ${type === 'progress' ? 'progress reports' : 'cases'} (${parsed.headers.length} columns)`;
-                    statusDiv.style.backgroundColor = '#e6ffe6';
-                    statusDiv.style.color = '#006600';
+                    statusDiv.innerHTML = `Loaded ${parsed.data.length} ${type === 'progress' ? 'progress reports' : 'cases'} (${parsed.headers.length} columns)`;
+                    statusDiv.style.backgroundColor = 'var(--ok-soft)';
+                    statusDiv.style.color = 'var(--ok)';
                     checkReadyForMapping();
                 } catch (error) {
-                    statusDiv.innerHTML = `❌ Error parsing CSV: ${error.message}`;
-                    statusDiv.style.backgroundColor = '#ffe6e6';
-                    statusDiv.style.color = '#cc0000';
+                    statusDiv.innerHTML = `Error parsing CSV: ${error.message}`;
+                    statusDiv.style.backgroundColor = 'var(--danger-soft)';
+                    statusDiv.style.color = 'var(--danger)';
                 }
             };
             reader.readAsText(file);
@@ -504,7 +458,7 @@
             document.getElementById('mergeBtn').disabled = true;
             document.getElementById('downloadBtn').disabled = true;
             document.getElementById('confirmMappingBtn').disabled = false;
-            document.getElementById('confirmMappingBtn').textContent = 'Confirm Mapping';
+            document.getElementById('confirmMappingBtn').textContent = 'Confirm mapping';
             document.getElementById('mappingStatus').style.display = 'none';
         }
 
@@ -530,6 +484,14 @@
                 select.classList.remove('auto-detected');
                 select.classList.add('missing');
             }
+            // Text tag beside the select, so color is not the only signal
+            let tag = select.parentNode.querySelector('.badge');
+            if (!tag) {
+                tag = document.createElement('span');
+                select.parentNode.appendChild(tag);
+            }
+            tag.className = 'badge ' + (autoPick ? 'ok' : 'danger');
+            tag.textContent = autoPick ? 'Auto-detected' : 'Not detected';
         }
 
         function buildMappingPanel() {
@@ -564,9 +526,9 @@
             const statusDiv = document.getElementById('mappingStatus');
             if (missing.length > 0) {
                 statusDiv.style.display = 'block';
-                statusDiv.innerHTML = `❌ Please select a column for all ${missing.length} unmapped field(s).`;
-                statusDiv.style.backgroundColor = '#ffe6e6';
-                statusDiv.style.color = '#cc0000';
+                statusDiv.innerHTML = `Please select a column for all ${missing.length} unmapped field(s).`;
+                statusDiv.style.backgroundColor = 'var(--danger-soft)';
+                statusDiv.style.color = 'var(--danger)';
                 return;
             }
 
@@ -576,12 +538,12 @@
             };
 
             statusDiv.style.display = 'block';
-            statusDiv.innerHTML = `✅ Mapping confirmed. You can now click <strong>Merge Files</strong>.`;
-            statusDiv.style.backgroundColor = '#e6ffe6';
-            statusDiv.style.color = '#006600';
+            statusDiv.innerHTML = `Mapping confirmed. You can now click <strong>Merge files</strong>.`;
+            statusDiv.style.backgroundColor = 'var(--ok-soft)';
+            statusDiv.style.color = 'var(--ok)';
 
             document.getElementById('confirmMappingBtn').disabled = true;
-            document.getElementById('confirmMappingBtn').textContent = 'Mapping Confirmed';
+            document.getElementById('confirmMappingBtn').textContent = 'Mapping confirmed';
             document.getElementById('mergeBtn').disabled = false;
         }
 
@@ -687,20 +649,20 @@
             const statsDiv = document.getElementById('stats');
             const rate = (totalWithClosed / progressData.data.length * 100).toFixed(1);
             statsDiv.innerHTML = `
-                <div class="stat-card"><div class="stat-value">${progressData.data.length}</div><div class="stat-label">Total Progress Reports</div></div>
-                <div class="stat-card"><div class="stat-value">${casesData.data.length}</div><div class="stat-label">Total Cases</div></div>
-                <div class="stat-card"><div class="stat-value">${totalWithClosed}</div><div class="stat-label">Reports with Closed Reasons</div></div>
-                <div class="stat-card"><div class="stat-value">${rate}%</div><div class="stat-label">Match Rate</div></div>
+                <div class="stat"><span class="num">${progressData.data.length}</span><span class="lbl">Total progress reports</span></div>
+                <div class="stat"><span class="num">${casesData.data.length}</span><span class="lbl">Total cases</span></div>
+                <div class="stat"><span class="num">${totalWithClosed}</span><span class="lbl">Reports with closed reasons</span></div>
+                <div class="stat"><span class="num">${rate}%</span><span class="lbl">Match rate</span></div>
             `;
             const rowsHtml = Object.entries(reasonStats)
                 .sort((a, b) => b[1] - a[1])
                 .slice(0, 10)
-                .map(([reason, count]) => `<tr><td>${escapeHtml(reason)}</td><td>${count}</td></tr>`)
+                .map(([reason, count]) => `<tr><td>${escapeHtml(reason)}</td><td class="num">${count}</td></tr>`)
                 .join('');
             statsDiv.innerHTML += `
-                <div style="grid-column: 1 / -1; margin-top: 20px;">
-                    <h4>Top Closed Reasons</h4>
-                    <table><thead><tr><th>Closed Reason</th><th>Count</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+                <div class="stat-wide">
+                    <h4>Top closed reasons</h4>
+                    <div class="scroll"><table class="tbl"><thead><tr><th>Closed Reason</th><th class="num">Count</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>
                 </div>
             `;
         }
@@ -710,7 +672,7 @@
             const m = mapping;
             const samples = mergedData.filter(r => r['Closed Reason']).slice(0, 5);
             if (samples.length === 0) {
-                sampleDiv.innerHTML = '<p><em>No matched rows to display.</em></p>';
+                sampleDiv.innerHTML = '<p class="muted">No matched rows to display.</p>';
                 return;
             }
             const rowsHtml = samples.map(r => `
@@ -725,15 +687,15 @@
                 </tr>
             `).join('');
             sampleDiv.innerHTML = `
-                <h4>Sample Matched Records</h4>
-                <table>
+                <h4>Sample matched records</h4>
+                <div class="scroll"><table class="tbl">
                     <thead><tr>
                         <th>Student Name</th><th>Student ID</th><th>Creator Name</th>
                         <th>Date Submitted</th><th>Course Number</th>
                         <th>Reasons</th><th>Closed Reason</th>
                     </tr></thead>
                     <tbody>${rowsHtml}</tbody>
-                </table>
+                </table></div>
             `;
         }
 
@@ -764,7 +726,7 @@
             const statusDiv = document.getElementById('downloadStatus');
             if (!mergedData) {
                 statusDiv.innerHTML = 'No merged data. Run the merge first.';
-                statusDiv.style.color = '#dc3545';
+                statusDiv.style.color = 'var(--danger)';
                 return;
             }
             try {
@@ -779,11 +741,11 @@
                 a.click();
                 document.body.removeChild(a);
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
-                statusDiv.innerHTML = `✅ Downloaded ${mergedData.length} rows.`;
-                statusDiv.style.color = '#28a745';
+                statusDiv.innerHTML = `Downloaded ${mergedData.length} rows.`;
+                statusDiv.style.color = 'var(--ok)';
             } catch (err) {
                 statusDiv.innerHTML = 'Download error: ' + err.message;
-                statusDiv.style.color = '#dc3545';
+                statusDiv.style.color = 'var(--danger)';
             }
         }
 
